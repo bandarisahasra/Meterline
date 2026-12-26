@@ -38,10 +38,10 @@ I learned to ask for one stage at a time, to run the tests, type-check and lint 
 
 ## 5. Self-rating (1 to 10)
 
-Write these yourself, honestly, with one sentence of reasoning for each.
+## 5. Self-rating (1 to 10)
 
-- **Discipline:** [score]. [one sentence, for example about the commits on five days and how the build log reflects when you really worked]
-- **Code quality:** [score]. [one sentence]
-- **Design sense:** [score]. [one sentence]
-- **Problem-solving:** [score]. [one sentence]
-- **Product thinking:** [score]. [one sentence]
+- **Discipline: 8.** I committed on five different days and kept a daily build log, but I started the intake a day later than planned and left the customer conversations until the last two days.
+- **Code quality: 8.** The cost engine is typed, separated from the pricing data and covered by tests, and CI runs lint, type-check and tests, but some features were built in large steps with an AI tool and I reviewed them after the fact.
+- **Design sense: 8.** The results page is clear, with big numbers, warnings and a chart, and it works on mobile, but the visual design is simple and I did not spend time on polish.
+- **Problem-solving: 7.** I tracked down a silent Supabase failure and a CI type-check problem by testing one cause at a time, though I needed help narrowing down some of them.
+- **Product thinking: 7.** I made the tool say "you're already efficient" and warn about quality drops instead of promising big savings, and I built a share loop, but I had fewer real user conversations than I wanted.
