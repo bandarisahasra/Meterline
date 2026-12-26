@@ -167,6 +167,110 @@ function reportError(
   return Response.json(body, { status });
 }
 
+export interface StoredReportRecord {
+  id: string;
+  slug: string;
+  url: string;
+  annualSavings: number;
+  monthlySavings: number;
+  baselineMonthlySpend: number;
+  optimizedMonthlySpend: number;
+}
+
+export type CreateReportCoreResult =
+  | { ok: true; report: StoredReportRecord }
+  | { ok: false; status: number; errorCode: ReportErrorCode; message: string };
+
+/**
+ * Validates/recomputes the workload on the server, generates an unguessable slug,
+ * inserts into Supabase `reports`, and reads back id + slug.
+ */
+export async function createAndStoreReport(params: {
+  lines: WorkloadLine[];
+  requestUrl?: string;
+  deps?: ReportsHandlerDeps;
+}): Promise<CreateReportCoreResult> {
+  const { lines, requestUrl, deps = {} } = params;
+  const env = deps.env ?? process.env;
+  const slugGenerator = deps.slugGenerator ?? generateReportSlug;
+
+  if (!deps.insertReport && !deps.supabaseClient && !isSupabaseConfigured(env)) {
+    return {
+      ok: false,
+      status: 503,
+      errorCode: "STORAGE_UNAVAILABLE",
+      message: "Report saving isn't configured yet.",
+    };
+  }
+
+  // Always recompute on the server; never trust client-supplied totals.
+  const serverResult = optimizeWorkload(lines.map(toEngineWorkloadLine));
+  const slug = slugGenerator();
+
+  const rowToInsert = {
+    slug,
+    workload: lines,
+    result: serverResult,
+    annual_savings: serverResult.annualSavings,
+    monthly_savings: serverResult.listPriceMonthlySavings,
+  };
+
+  try {
+    let insertResult: SupabaseInsertResult;
+    if (deps.insertReport) {
+      insertResult = await deps.insertReport(rowToInsert);
+    } else {
+      const supabase =
+        deps.supabaseClient ??
+        (getSupabaseAdmin(env) as unknown as ReportsSupabaseClientLike);
+      insertResult = await supabase
+        .from("reports")
+        .insert(rowToInsert)
+        .select("id, slug")
+        .single();
+    }
+
+    if (insertResult.error || !insertResult.data || insertResult.data.slug !== slug) {
+      const code = insertResult.error?.code ?? "NO_ROW_RETURNED";
+      const message =
+        insertResult.error?.message ?? "Inserted row was not returned by Supabase.";
+      console.error(`reports_insert_error: code=${code} message=${message}`);
+      return {
+        ok: false,
+        status: 500,
+        errorCode: "STORAGE_ERROR",
+        message: "We couldn't save this report. Please try again.",
+      };
+    }
+
+    return {
+      ok: true,
+      report: {
+        id: insertResult.data.id ?? slug,
+        slug,
+        url: buildReportShareUrl(slug, env, requestUrl),
+        annualSavings: serverResult.annualSavings,
+        monthlySavings: serverResult.listPriceMonthlySavings,
+        baselineMonthlySpend: serverResult.baselineMonthlySpend,
+        optimizedMonthlySpend: serverResult.optimizedMonthlySpend,
+      },
+    };
+  } catch (err) {
+    const code =
+      err instanceof Error && err.message.includes("sb_publishable_")
+        ? "INVALID_SERVICE_KEY"
+        : "STORAGE_EXCEPTION";
+    const message = err instanceof Error ? err.message : "Unknown storage error";
+    console.error(`reports_insert_error: code=${code} message=${message}`);
+    return {
+      ok: false,
+      status: 500,
+      errorCode: "STORAGE_ERROR",
+      message: "We couldn't save this report. Please try again.",
+    };
+  }
+}
+
 export async function handleReportsPost(
   request: Request,
   deps: ReportsHandlerDeps = {}
@@ -174,7 +278,6 @@ export async function handleReportsPost(
   const env = deps.env ?? process.env;
   const limiter = deps.limiter ?? getSharedReportsLimiter();
   const nowMs = deps.nowMs ?? Date.now;
-  const slugGenerator = deps.slugGenerator ?? generateReportSlug;
 
   if (!deps.insertReport && !deps.supabaseClient && !isSupabaseConfigured(env)) {
     return reportError(
@@ -226,62 +329,20 @@ export async function handleReportsPost(
     );
   }
 
-  // Always recompute on the server; never trust client-supplied totals.
-  const serverResult = optimizeWorkload(parsed.data.lines.map(toEngineWorkloadLine));
-  const slug = slugGenerator();
+  const created = await createAndStoreReport({
+    lines: parsed.data.lines,
+    requestUrl: request.url,
+    deps,
+  });
 
-  const rowToInsert = {
-    slug,
-    workload: parsed.data.lines,
-    result: serverResult,
-    annual_savings: serverResult.annualSavings,
-    monthly_savings: serverResult.listPriceMonthlySavings,
-  };
-
-  try {
-    let insertResult: SupabaseInsertResult;
-    if (deps.insertReport) {
-      insertResult = await deps.insertReport(rowToInsert);
-    } else {
-      const supabase =
-        deps.supabaseClient ??
-        (getSupabaseAdmin(env) as unknown as ReportsSupabaseClientLike);
-      insertResult = await supabase
-        .from("reports")
-        .insert(rowToInsert)
-        .select("id, slug")
-        .single();
-    }
-
-    if (insertResult.error || !insertResult.data || insertResult.data.slug !== slug) {
-      const code = insertResult.error?.code ?? "NO_ROW_RETURNED";
-      const message =
-        insertResult.error?.message ?? "Inserted row was not returned by Supabase.";
-      console.error(`reports_insert_error: code=${code} message=${message}`);
-      return reportError(
-        500,
-        "STORAGE_ERROR",
-        "We couldn't save this report. Please try again."
-      );
-    }
-  } catch (err) {
-    const code =
-      err instanceof Error && err.message.includes("sb_publishable_")
-        ? "INVALID_SERVICE_KEY"
-        : "STORAGE_EXCEPTION";
-    const message = err instanceof Error ? err.message : "Unknown storage error";
-    console.error(`reports_insert_error: code=${code} message=${message}`);
-    return reportError(
-      500,
-      "STORAGE_ERROR",
-      "We couldn't save this report. Please try again."
-    );
+  if (!created.ok) {
+    return reportError(created.status, created.errorCode, created.message);
   }
 
   const payload: CreateReportSuccess = {
     ok: true,
-    slug,
-    url: buildReportShareUrl(slug, env, request.url),
+    slug: created.report.slug,
+    url: created.report.url,
   };
   return Response.json(payload, { status: 201 });
 }

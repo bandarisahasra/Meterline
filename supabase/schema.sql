@@ -22,10 +22,13 @@ create table if not exists public.leads (
   company text,
   role text,
   spend_band text,
+  price_alert boolean not null default false,
   created_at timestamptz not null default now()
 );
 
 create index if not exists idx_leads_report_id on public.leads(report_id);
+create unique index if not exists idx_leads_report_email_unique
+  on public.leads(report_id, lower(email));
 
 alter table public.reports enable row level security;
 alter table public.leads enable row level security;

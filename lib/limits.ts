@@ -247,3 +247,20 @@ export function getSharedReportsLimiter(): InMemoryIpRateLimiter {
   }
   return sharedReportsLimiter;
 }
+
+export const DEFAULT_LEADS_WINDOW_LIMIT = 5;
+export const DEFAULT_LEADS_WINDOW_MS = 10 * 60 * 1_000; // 10 minutes
+export const DEFAULT_LEADS_DAILY_LIMIT = 20;
+
+let sharedLeadsLimiter: InMemoryIpRateLimiter | null = null;
+
+export function getSharedLeadsLimiter(): InMemoryIpRateLimiter {
+  if (!sharedLeadsLimiter) {
+    sharedLeadsLimiter = new InMemoryIpRateLimiter({
+      windowLimit: DEFAULT_LEADS_WINDOW_LIMIT,
+      windowMs: DEFAULT_LEADS_WINDOW_MS,
+      dailyLimit: DEFAULT_LEADS_DAILY_LIMIT,
+    });
+  }
+  return sharedLeadsLimiter;
+}

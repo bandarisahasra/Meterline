@@ -11,6 +11,13 @@ import {
 } from "@/lib/engine";
 import { formatNumber, formatPercent, formatUsd } from "@/lib/format";
 import { MODEL_PRICING } from "@/lib/pricing";
+import {
+  SPEND_BANDS,
+  SPEND_BAND_LABELS,
+  type LeadErrorPayload,
+  type LeadSuccessPayload,
+  type SpendBand,
+} from "@/lib/leads";
 import type { CreateReportError, CreateReportSuccess, PublicReport } from "@/lib/reports";
 import {
   PROVIDER_LABELS,
@@ -63,12 +70,20 @@ export default function ResultsView({
   >(publicReport ? "ready" : "loading");
   const [droppedCount, setDroppedCount] = useState(0);
 
-  const [alertEmail, setAlertEmail] = useState("");
-  const [alertSubmitted, setAlertSubmitted] = useState(false);
+  const [leadEmail, setLeadEmail] = useState("");
+  const [leadCompany, setLeadCompany] = useState("");
+  const [leadRole, setLeadRole] = useState("");
+  const [leadSpendBand, setLeadSpendBand] = useState<SpendBand | "">("");
+  const [leadHoneypot, setLeadHoneypot] = useState("");
+  const [leadSubmitting, setLeadSubmitting] = useState(false);
+  const [leadError, setLeadError] = useState<string | null>(null);
+  const [leadEmailError, setLeadEmailError] = useState<string | null>(null);
+  const [leadResult, setLeadResult] = useState<LeadSuccessPayload | null>(null);
   const [meterlineClicked, setMeterlineClicked] = useState(false);
 
   const [savingReport, setSavingReport] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [shareSlug, setShareSlug] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -127,6 +142,7 @@ export default function ResultsView({
         );
         return;
       }
+      setShareSlug(json.slug);
       setShareUrl(json.url);
     } catch {
       setSaveError("We couldn't save this report. Please try again.");
@@ -175,10 +191,55 @@ export default function ResultsView({
     }
   }
 
-  function handleAlertSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleLeadSubmit(
+    event: React.FormEvent<HTMLFormElement>,
+    priceAlert: boolean
+  ) {
     event.preventDefault();
-    if (!alertEmail.trim()) return;
-    setAlertSubmitted(true);
+    if (!loadedLines || leadSubmitting) return;
+
+    const trimmedEmail = leadEmail.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setLeadEmailError("Enter a valid email address.");
+      return;
+    }
+
+    setLeadEmailError(null);
+    setLeadError(null);
+    setLeadSubmitting(true);
+
+    try {
+      const response = await fetch("/api/leads", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          company: leadCompany.trim() || undefined,
+          role: leadRole.trim() || undefined,
+          spendBand: leadSpendBand || undefined,
+          priceAlert,
+          website: leadHoneypot,
+          reportSlug: shareSlug ?? undefined,
+          lines: shareSlug ? undefined : loadedLines,
+        }),
+      });
+      const json = (await response.json()) as LeadSuccessPayload | LeadErrorPayload;
+      if (!response.ok || !json.ok) {
+        setLeadError(
+          !json.ok ? json.message : "We couldn't save your details. Please try again."
+        );
+        return;
+      }
+      setLeadResult(json);
+      if (json.reportSlug && json.reportUrl) {
+        setShareSlug(json.reportSlug);
+        setShareUrl(json.reportUrl);
+      }
+    } catch {
+      setLeadError("We couldn't save your details. Please try again.");
+    } finally {
+      setLeadSubmitting(false);
+    }
   }
 
   if (loadStatus === "loading") {
@@ -438,49 +499,11 @@ export default function ResultsView({
               <strong className="font-semibold text-zinc-900">
                 {formatUsd(monthlySavings)}/month
               </strong>
-              . We won&apos;t invent savings that aren&apos;t there. Leave your email and
-              we&apos;ll let you know when providers cut prices for your stack.
+              . We won&apos;t invent savings that aren&apos;t there.
+              {!isPublicShare &&
+                " Leave your email and we'll let you know when providers cut prices for your stack."}
             </p>
           </div>
-
-          <form
-            onSubmit={handleAlertSubmit}
-            className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
-          >
-            <div className="flex-1 sm:max-w-sm">
-              <label
-                htmlFor="price-drop-email"
-                className="block text-sm font-medium text-zinc-700"
-              >
-                Tell me when prices drop for my stack
-              </label>
-              <input
-                id="price-drop-email"
-                type="email"
-                required
-                value={alertEmail}
-                onChange={(e) => {
-                  setAlertEmail(e.target.value);
-                  setAlertSubmitted(false);
-                }}
-                placeholder="you@company.com"
-                className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
-              />
-            </div>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-700/40"
-            >
-              Notify me
-            </button>
-          </form>
-
-          {alertSubmitted && (
-            <p role="status" className="mt-2 text-xs font-medium text-emerald-800">
-              UI preview only — email signup isn&apos;t connected to a backend yet, so nothing
-              was sent.
-            </p>
-          )}
         </section>
       )}
 
@@ -753,6 +776,216 @@ export default function ResultsView({
           );
         })}
       </section>
+
+      {/* Save this report / Lead capture (shown only after results, never on public shares) */}
+      {!isPublicShare && storageAvailable && (
+        <section
+          aria-labelledby="save-report-heading"
+          className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs sm:p-6"
+        >
+          <div className="max-w-2xl">
+            <h2
+              id="save-report-heading"
+              className="text-lg font-bold text-zinc-900 sm:text-xl"
+            >
+              {isLowSavings
+                ? "Tell me when prices drop for my stack"
+                : "Save this report"}
+            </h2>
+            <p className="mt-1 text-sm text-zinc-600">
+              {isLowSavings
+                ? "We'll save your workload and email you your link plus updates if providers drop prices."
+                : "Email yourself a copy of this savings breakdown and keep a permanent link."}
+            </p>
+          </div>
+
+          {leadResult ? (
+            <div className="mt-4 space-y-4">
+              <div
+                role="status"
+                className={`rounded-lg border px-4 py-3 text-sm font-medium ${
+                  leadResult.emailStatus === "sent"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                    : "border-amber-300 bg-amber-50 text-amber-950"
+                }`}
+              >
+                {leadResult.message}
+              </div>
+
+              {isHighSavings && (
+                <div className="rounded-xl border border-emerald-800 bg-emerald-950 p-5 text-white">
+                  <p className="text-xs font-semibold tracking-wider text-emerald-300 uppercase">
+                    Next step for high-volume teams
+                  </p>
+                  <h3 className="mt-1 text-lg font-bold">
+                    Book a call with Meterline
+                  </h3>
+                  <p className="mt-1.5 text-sm text-emerald-100">
+                    Capture an extra{" "}
+                    <strong>
+                      {formatUsd(result.committedCapacityMonthlySavings)}/month
+                    </strong>{" "}
+                    with Meterline&apos;s assumed{" "}
+                    {formatPercent(result.committedCapacityDiscountRate)} committed-capacity
+                    discount.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <a
+                      href={`mailto:hello@meterline.example?subject=${encodeURIComponent(
+                        `Meterline committed capacity inquiry (${formatUsd(result.annualSavings, { whole: true })}/yr report)`
+                      )}`}
+                      className="inline-flex items-center justify-center rounded-lg bg-emerald-400 px-4 py-2 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-300"
+                    >
+                      Book a call with Meterline
+                    </a>
+                    <span className="text-xs text-emerald-200">
+                      Placeholder link (Meterline is a fictional company)
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => handleLeadSubmit(e, isLowSavings)}
+              noValidate
+              className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2"
+            >
+              {/* Hidden honeypot field for bots */}
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="lead-website">Website</label>
+                <input
+                  id="lead-website"
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={leadHoneypot}
+                  onChange={(e) => setLeadHoneypot(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="lead-email"
+                  className="block text-sm font-medium text-zinc-700"
+                >
+                  Work email <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="lead-email"
+                  type="email"
+                  required
+                  value={leadEmail}
+                  onChange={(e) => {
+                    setLeadEmail(e.target.value);
+                    if (leadEmailError) setLeadEmailError(null);
+                    if (leadError) setLeadError(null);
+                  }}
+                  placeholder="you@company.com"
+                  aria-invalid={Boolean(leadEmailError)}
+                  aria-describedby={leadEmailError ? "lead-email-error" : undefined}
+                  className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                />
+                {leadEmailError && (
+                  <p
+                    id="lead-email-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {leadEmailError}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="lead-company"
+                  className="block text-sm font-medium text-zinc-700"
+                >
+                  Company <span className="font-normal text-zinc-400">(optional)</span>
+                </label>
+                <input
+                  id="lead-company"
+                  type="text"
+                  maxLength={120}
+                  value={leadCompany}
+                  onChange={(e) => setLeadCompany(e.target.value)}
+                  placeholder="Acme Inc"
+                  className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="lead-role"
+                  className="block text-sm font-medium text-zinc-700"
+                >
+                  Role <span className="font-normal text-zinc-400">(optional)</span>
+                </label>
+                <input
+                  id="lead-role"
+                  type="text"
+                  maxLength={80}
+                  value={leadRole}
+                  onChange={(e) => setLeadRole(e.target.value)}
+                  placeholder="Engineering Lead, CTO, Founder"
+                  className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="lead-spend-band"
+                  className="block text-sm font-medium text-zinc-700"
+                >
+                  Monthly LLM spend{" "}
+                  <span className="font-normal text-zinc-400">(optional)</span>
+                </label>
+                <select
+                  id="lead-spend-band"
+                  value={leadSpendBand}
+                  onChange={(e) => setLeadSpendBand(e.target.value as SpendBand | "")}
+                  className="mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                >
+                  <option value="">Prefer not to say</option>
+                  {SPEND_BANDS.map((band) => (
+                    <option key={band} value={band}>
+                      {SPEND_BAND_LABELS[band]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {leadError && (
+                <div
+                  role="alert"
+                  className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-950"
+                >
+                  {leadError}
+                </div>
+              )}
+
+              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-zinc-500">
+                  Public share links never include your email or company name.
+                </p>
+                <button
+                  type="submit"
+                  disabled={leadSubmitting}
+                  className="inline-flex items-center justify-center rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600/40 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {leadSubmitting
+                    ? "Saving…"
+                    : isLowSavings
+                      ? "Notify me on price drops"
+                      : "Save and email report"}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
 
       {/* Assumptions & data caveats */}
       <section
