@@ -31,3 +31,9 @@
 **Learned:** The AI must never fill in numbers it cannot know; monthly token totals do not give a request count. Simple rules such as "GPT-4o is an OpenAI model" belong in code, not in the prompt.
 **Stuck on:** The provider field stayed empty for an unsupported model until I moved provider detection into code. [Write the real status of the customer conversations, for example "I sent messages to 10 people on the 25th and have 1 reply".]
 **Tomorrow:** Save reports to a database, build the public share page and the preview image, and set up the email.
+## Day 6 — 2026-12-26
+**Hours worked:** 5 hours
+**Shipped today:** Made the results page recommendation consistent with the top-three ranking, so the headline now picks the cheapest model within 20 quality points of the current one. Built saving reports to Supabase, the public share page without email or company, and the Open Graph preview image. Deployed with environment variables on Vercel and checked share links on the live site. Added the lead form after the results, with a honeypot, a rate limit and a Resend email, plus a price-alert option for small savings; tested it on the live site. Drafted the GTM, unit economics, landing copy, metrics and retrospective documents.
+**Learned:** A wrong value in an environment variable (a stray path on the Supabase URL) can fail silently, so the app must check the result of every write before showing success. A new database column also needs the API schema cache refreshed before it can be used.
+**Stuck on:** Reports were not saving. I fixed it after checking the key type and finding the extra path on the URL. A database column was missing from the schema cache until I reloaded it. Customer conversations: [write the real status, for example "one conversation done, two more requested"].
+**Tomorrow:** Write the customer conversation file, check Lighthouse results, finish the documents, take screenshots, record the demo video and submit.
